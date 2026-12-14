@@ -1726,6 +1726,21 @@
             const omegaVal = ud10.walk_forward_shrinkage_omega !== undefined ? Number(ud10.walk_forward_shrinkage_omega).toFixed(2) : '--';
             const infoPct = ud10.information_certainty !== undefined ? (Number(ud10.information_certainty) * 100).toFixed(1) : '--';
             const entropyBits = ud10.epistemic_entropy_bits !== undefined ? Number(ud10.epistemic_entropy_bits).toFixed(3) : '--';
+            const jsbGamma = ud10.jev_safebayes_gamma !== undefined ? Number(ud10.jev_safebayes_gamma).toFixed(2) : null;
+            const kappaMad = ud10.mad_confidence_kappa !== undefined ? Number(ud10.mad_confidence_kappa).toFixed(2) : null;
+            const deltaCoh = ud10.coherence_defect_delta !== undefined ? Number(ud10.coherence_defect_delta).toFixed(2) : null;
+            const deltaJs = ud10.cross_primitive_js_nats !== undefined ? Number(ud10.cross_primitive_js_nats).toFixed(3) : null;
+            const tvBound = ud10.theorem4_tv_bound !== undefined ? Number(ud10.theorem4_tv_bound).toFixed(3) : null;
+
+            const jsbRowHtml = jsbGamma !== null ? `
+              <div style="display:flex; justify-content:space-between; gap:3px; margin-top:4px; font-size:9px; font-family:'JetBrains Mono',monospace; color:#94a3b8;" title="Jev-SafeBayes Coherence Diagnostics (MDPI Mathematics): γ_JSB = κ_MAD·exp(-αδ - βΔ_JS) | Theorem 4 OOD TV Bound ≤ tanh(γ·B_t/2)">
+                <span style="color:#34d399;">γ_JSB:${jsbGamma}</span>
+                <span>κ:${kappaMad}</span>
+                <span>δ:${deltaCoh}</span>
+                <span>ΔJS:${deltaJs}</span>
+                <span style="color:#93c5fd;">TV≤${tvBound}</span>
+              </div>
+            ` : '';
 
             udHtml = `
             <div style="margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(148, 163, 184, 0.25);">
@@ -1743,6 +1758,7 @@
                 <span style="background:rgba(250,204,21,0.12); color:#fde047; padding:1px 4px; border-radius:3px; border:1px solid rgba(250,204,21,0.22);" title="Closed-Loop Walk-Forward Empirical Shrinkage ω_edge">ω:${omegaVal}</span>
                 <span style="background:rgba(168,85,247,0.14); color:#d8b4fe; padding:1px 4px; border-radius:3px; border:1px solid rgba(168,85,247,0.25);" title="Shannon Information Certainty I(p) = 1 - H(p) | Entropy H = ${entropyBits} bits">I(p):${infoPct}%</span>
               </div>
+              ${jsbRowHtml}
             </div>
             `;
           }

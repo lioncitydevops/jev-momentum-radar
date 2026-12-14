@@ -645,6 +645,21 @@ def query_typesafe_jev_multi_horizon(state_prompt: str, features: dict, tv_ratin
                 "type": "noul",
                 "instructions": "What is the continuous probability that price will close higher 10 minutes from now (next 10 bars on 1m data)?"
             },
+            "prob_down_10m": {
+                "type": "noul",
+                "instructions": "What is the continuous probability that price will close lower 10 minutes from now (next 10 bars on 1m data)?"
+            },
+            "signal_clarity_score": {
+                "type": "score",
+                "instructions": "Rate how clearly and unambiguously the current market microstructure and wave state bear on the directional hypotheses.",
+                "criteria": [
+                    "Completely Ambiguous / Pure Noise / Uninformative (0)",
+                    "Weak Signal Clarity / High Microstructure Chop (1)",
+                    "Moderate Signal Clarity / Mixed Indicators (2)",
+                    "Strong Signal Clarity / Aligned Microstructure & Wave State (3)",
+                    "Crystal Clear / Unambiguous Directional Regime (4)"
+                ]
+            },
             "signal_30m_action": {
                 "type": "choice",
                 "instructions": "Determine tactical directional signal for the 30-MINUTE FORWARD horizon (30 bars ahead on 1-min input). Account for intermediate wave restoring forces and 30m propagator state.",

@@ -986,6 +986,21 @@ def query_typesafe_jev_macro(state_prompt: str, model_type: str, fallback_func, 
             "type": "noul",
             "instructions": "What is the continuous probability that price will close higher 1 hour from now?"
         },
+        "prob_down_10m": {
+            "type": "noul",
+            "instructions": "What is the continuous probability that price will close lower 10 minutes from now?"
+        },
+        "signal_clarity_score": {
+            "type": "score",
+            "instructions": "Rate how clearly and unambiguously the current macro and microstructure state bear on the directional hypotheses.",
+            "criteria": [
+                "Completely Ambiguous / Pure Noise / Uninformative (0)",
+                "Weak Signal Clarity / High Regime Chop (1)",
+                "Moderate Signal Clarity / Mixed Macro & Tape Signals (2)",
+                "Strong Signal Clarity / Aligned Macro & Microstructure (3)",
+                "Crystal Clear / Unambiguous Directional Regime (4)"
+            ]
+        },
         "momentum_conviction_score": {
             "type": "score",
             "instructions": f"Rate overall directional momentum conviction under {model_type} from extreme bearish to extreme bullish.",

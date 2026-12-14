@@ -734,6 +734,21 @@ def query_typesafe_jev_maritime_brent(
                     "DESTOCKING_PULLBACK": "Offshore floating storage release temporarily softening prompt pricing",
                     "EQUILIBRIUM_FLOW": "Normalized shipping transit volume without acute chokepoint premiums"
                 }
+            },
+            "prob_down_10m": {
+                "type": "noul",
+                "instructions": "What is the continuous probability that Brent crude price will close lower 10 minutes from now?"
+            },
+            "signal_clarity_score": {
+                "type": "score",
+                "instructions": "Rate how clearly and unambiguously the current AIS maritime supply state and Brent tape bear on the directional hypotheses.",
+                "criteria": [
+                    "Completely Ambiguous / Pure Noise / Uninformative (0)",
+                    "Weak Signal Clarity / Conflicting AIS & Tape Signals (1)",
+                    "Moderate Signal Clarity / Partial Convergence (2)",
+                    "Strong Signal Clarity / Aligned Physical Supply & Tape (3)",
+                    "Crystal Clear / Unambiguous Directional Regime (4)"
+                ]
             }
         }
     }
