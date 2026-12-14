@@ -619,6 +619,7 @@ def analyze_asset(df, name="S&P 500 (SPX)", timeframe="1m", feed_source="OANDA",
                 "evidence_badge": sig_1m.get("evidence_badge"),
                 "ci_95": sig_1m.get("ci_95"),
                 "credible_price_interval": sig_1m.get("credible_price_interval"),
+                "uncertainty_decomposition": sig_1m.get("uncertainty_decomposition"),
                 "epistemic_entropy_bits": sig_1m.get("epistemic_entropy_bits")
             },
             "forward_10m": {
@@ -636,6 +637,7 @@ def analyze_asset(df, name="S&P 500 (SPX)", timeframe="1m", feed_source="OANDA",
                 "evidence_badge": sig_10m.get("evidence_badge"),
                 "ci_95": sig_10m.get("ci_95"),
                 "credible_price_interval": sig_10m.get("credible_price_interval"),
+                "uncertainty_decomposition": sig_10m.get("uncertainty_decomposition"),
                 "epistemic_entropy_bits": sig_10m.get("epistemic_entropy_bits")
             },
             "forward_30m": {
@@ -653,6 +655,7 @@ def analyze_asset(df, name="S&P 500 (SPX)", timeframe="1m", feed_source="OANDA",
                 "evidence_badge": sig_30m.get("evidence_badge"),
                 "ci_95": sig_30m.get("ci_95"),
                 "credible_price_interval": sig_30m.get("credible_price_interval"),
+                "uncertainty_decomposition": sig_30m.get("uncertainty_decomposition"),
                 "epistemic_entropy_bits": sig_30m.get("epistemic_entropy_bits")
             },
             "forward_1h": {
@@ -670,6 +673,7 @@ def analyze_asset(df, name="S&P 500 (SPX)", timeframe="1m", feed_source="OANDA",
                 "evidence_badge": sig_1h.get("evidence_badge"),
                 "ci_95": sig_1h.get("ci_95"),
                 "credible_price_interval": sig_1h.get("credible_price_interval"),
+                "uncertainty_decomposition": sig_1h.get("uncertainty_decomposition"),
                 "epistemic_entropy_bits": sig_1h.get("epistemic_entropy_bits")
             },
             # Backward-compatibility aliases
@@ -817,18 +821,37 @@ def render_cfd_card(name, sig, meta):
     bf_10m = s10.get("bayes_factor")
     ev_10m = s10.get("evidence_badge")
     ci_10m = s10.get("ci_95")
+    cpi_10m = s10.get("credible_price_interval")
+    ud_10m = s10.get("uncertainty_decomposition")
     
     bayes_html = ""
     if bf_10m is not None:
         badge_txt = f"{ev_10m}" if ev_10m else f"BF: {bf_10m:.2f}x"
         ci_txt = f"<br><span style='color:#a5b4fc;'>Beta 95% CI: [{ci_10m[0]*100:.1f}% – {ci_10m[1]*100:.1f}%]</span>" if ci_10m else ""
+        cpi_txt = ""
+        if cpi_10m and "price_lower_95" in cpi_10m and "price_upper_95" in cpi_10m:
+            cpi_txt = f"<br><span style='color:#7dd3fc;'>95% Price CI: [{prefix}{cpi_10m['price_lower_95']:,.{decimals}f}{suffix} – {prefix}{cpi_10m['price_upper_95']:,.{decimals}f}{suffix}]</span>"
+        ud_txt = ""
+        if ud_10m:
+            aleat_bp = ud_10m.get("aleatoric_diffusion_std", 0.0) * 10000.0
+            epist_bp = ud_10m.get("epistemic_param_std", 0.0) * 10000.0
+            tot_bp = ud_10m.get("total_predictive_std", 0.0) * 10000.0
+            g_val = ud_10m.get("horizon_semantic_weight_gamma", 0.85)
+            w_val = ud_10m.get("walk_forward_shrinkage_omega", 0.60)
+            i_pct = ud_10m.get("information_certainty", 0.0) * 100.0
+            ud_txt = (
+                f"<div style='margin-top:4px; padding-top:4px; border-top:1px dashed rgba(148,163,184,0.25); font-family:monospace; font-size:9.5px; color:#cbd5e1;'>"
+                f"<span style='color:#38bdf8;'>Aleat:{aleat_bp:.1f}bp</span> | <span style='color:#c084fc;'>Epist:{epist_bp:.1f}bp</span> (σ:{tot_bp:.1f}bp)<br>"
+                f"<span style='color:#7dd3fc;'>γ:{g_val:.2f}</span> • <span style='color:#fde047;'>ω:{w_val:.2f}</span> • <span style='color:#d8b4fe;'>I(p):{i_pct:.1f}%</span>"
+                f"</div>"
+            )
         bayes_html = f"""
         <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(96, 165, 250, 0.25); border-radius: 6px; padding: 5px 7px; margin: 4px 0; font-size: 11px;">
             <div style="color: #93c5fd; font-weight: 700; display:flex; justify-content:space-between;">
                 <span>🔬 Bayes Factor (10m):</span>
                 <span style="color:#fff; font-family:monospace; font-weight:800;">{bf_10m:.2f}x</span>
             </div>
-            <div style="color: #cbd5e1; font-size: 10px; margin-top: 2px;">{badge_txt}{ci_txt}</div>
+            <div style="color: #cbd5e1; font-size: 10px; margin-top: 2px;">{badge_txt}{ci_txt}{cpi_txt}{ud_txt}</div>
         </div>
         """
     

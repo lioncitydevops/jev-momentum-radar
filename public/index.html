@@ -1705,9 +1705,59 @@
           const s30 = mh.forward_30m || mh.forward_15m || {};
           const s1h = mh.forward_1h || {};
 
-          const bf10 = s10.bayes_factor || (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] ? sig.bayesian_forecasting.horizons["10m"].bayes_factor : null);
+          const bf10 = s10.bayes_factor !== undefined && s10.bayes_factor !== null ? s10.bayes_factor : (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] ? sig.bayesian_forecasting.horizons["10m"].bayes_factor : null);
           const ev10 = s10.evidence_badge || (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] ? sig.bayesian_forecasting.horizons["10m"].evidence_badge : '');
           const ci10 = s10.ci_95 || (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] && sig.bayesian_forecasting.horizons["10m"].beta_posterior ? sig.bayesian_forecasting.horizons["10m"].beta_posterior.ci_95 : null);
+          const cpi10 = s10.credible_price_interval || (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] && sig.bayesian_forecasting.horizons["10m"].continuous_predictive ? sig.bayesian_forecasting.horizons["10m"].continuous_predictive.credible_price_interval_95 : null);
+          const ud10 = s10.uncertainty_decomposition || (sig.bayesian_forecasting && sig.bayesian_forecasting.horizons && sig.bayesian_forecasting.horizons["10m"] ? sig.bayesian_forecasting.horizons["10m"].uncertainty_decomposition : null);
+
+          let udHtml = '';
+          if (ud10) {
+            const aleatStd = Number(ud10.aleatoric_diffusion_std || 0);
+            const epistStd = Number(ud10.epistemic_param_std || 0);
+            const totStd = Number(ud10.total_predictive_std || Math.sqrt(aleatStd * aleatStd + epistStd * epistStd));
+            const varTotal = (aleatStd * aleatStd) + (epistStd * epistStd);
+            const aleatShare = varTotal > 0 ? Math.round(((aleatStd * aleatStd) / varTotal) * 100) : 50;
+            const epistShare = 100 - aleatShare;
+            const aleatBps = (aleatStd * 10000).toFixed(1);
+            const epistBps = (epistStd * 10000).toFixed(1);
+            const totBps = (totStd * 10000).toFixed(1);
+            const gammaVal = ud10.horizon_semantic_weight_gamma !== undefined ? Number(ud10.horizon_semantic_weight_gamma).toFixed(2) : '--';
+            const omegaVal = ud10.walk_forward_shrinkage_omega !== undefined ? Number(ud10.walk_forward_shrinkage_omega).toFixed(2) : '--';
+            const infoPct = ud10.information_certainty !== undefined ? (Number(ud10.information_certainty) * 100).toFixed(1) : '--';
+            const entropyBits = ud10.epistemic_entropy_bits !== undefined ? Number(ud10.epistemic_entropy_bits).toFixed(3) : '--';
+
+            udHtml = `
+            <div style="margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(148, 163, 184, 0.25);">
+              <div style="display:flex; justify-content:space-between; align-items:center; font-size: 9.5px; color: var(--text-muted); margin-bottom: 3px;" title="Orthogonal Uncertainty Decomposition: Total Predictive Variance = Aleatoric Diffusion² + Epistemic Parameter²">
+                <span><span style="color:#38bdf8; font-weight:700;">Aleat</span> ${aleatBps}bp (${aleatShare}%)</span>
+                <span><span style="color:#c084fc; font-weight:700;">Epist</span> ${epistBps}bp (${epistShare}%)</span>
+                <span class="mono" style="color:#e2e8f0; font-weight:700;">σ:${totBps}bp</span>
+              </div>
+              <div style="display:flex; height:4px; border-radius:2px; overflow:hidden; background:rgba(15,23,42,0.8); margin-bottom:5px;">
+                <div style="width:${aleatShare}%; background:#38bdf8;" title="Aleatoric Market Diffusion Share (${aleatShare}%)"></div>
+                <div style="width:${epistShare}%; background:#a855f7;" title="Epistemic Parameter Uncertainty Share (${epistShare}%)"></div>
+              </div>
+              <div style="display:flex; justify-content:space-between; gap:4px; font-size:9.5px; font-family:'JetBrains Mono',monospace;">
+                <span style="background:rgba(56,189,248,0.12); color:#7dd3fc; padding:1px 4px; border-radius:3px; border:1px solid rgba(56,189,248,0.22);" title="Horizon Comparative Advantage Precision Scaling γ(τ)">γ:${gammaVal}</span>
+                <span style="background:rgba(250,204,21,0.12); color:#fde047; padding:1px 4px; border-radius:3px; border:1px solid rgba(250,204,21,0.22);" title="Closed-Loop Walk-Forward Empirical Shrinkage ω_edge">ω:${omegaVal}</span>
+                <span style="background:rgba(168,85,247,0.14); color:#d8b4fe; padding:1px 4px; border-radius:3px; border:1px solid rgba(168,85,247,0.25);" title="Shannon Information Certainty I(p) = 1 - H(p) | Entropy H = ${entropyBits} bits">I(p):${infoPct}%</span>
+              </div>
+            </div>
+            `;
+          }
+
+          let cpiHtml = '';
+          if (cpi10 && cpi10.price_lower_95 !== undefined && cpi10.price_upper_95 !== undefined) {
+            const pLo = Number(cpi10.price_lower_95).toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+            const pHi = Number(cpi10.price_upper_95).toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+            cpiHtml = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 2px; font-size: 10px; color: var(--text-muted);">
+              <span>95% Credible Price:</span>
+              <span class="mono" style="color: #7dd3fc; font-weight: 700;">[${prefix}${pLo}${suffix} &ndash; ${prefix}${pHi}${suffix}]</span>
+            </div>
+            `;
+          }
 
           const card = document.createElement('div');
           card.className = `radar-card ${sig.badge_class}`;
@@ -1770,6 +1820,8 @@
               <span class="mono" style="color: #a5b4fc; font-weight: 700;">[${(ci10[0]*100).toFixed(1)}% &ndash; ${(ci10[1]*100).toFixed(1)}%]</span>
             </div>
             ` : ''}
+            ${cpiHtml}
+            ${udHtml}
           </div>
 
           <div class="card-metrics-row">
@@ -1972,7 +2024,16 @@
               const bf = sh.bayes_factor !== undefined && sh.bayes_factor !== null ? `BF:${sh.bayes_factor.toFixed(2)}` : '';
               const ci = sh.ci_95 ? `[${(sh.ci_95[0]*100).toFixed(0)}-${(sh.ci_95[1]*100).toFixed(0)}%]` : '';
               const bayesSub = (bf || ci) ? `<div style="font-size:10px; color:#93c5fd; font-family:'JetBrains Mono',monospace;">${bf} ${ci}</div>` : '';
-              return `<span style="color: ${sh.color || '#ffd166'}; font-weight:700;">${sh.action || 'NEUTRAL'}</span> <span class="mono" style="font-size:11px; opacity:0.8;">(${prefix}${shInd.toFixed(decimals)}${suffix} | ${(sh.prob_up * 100).toFixed(1)}%)</span>${bayesSub}`;
+              const ud = sh.uncertainty_decomposition;
+              let udSub = '';
+              if (ud) {
+                const gStr = ud.horizon_semantic_weight_gamma !== undefined ? `γ:${Number(ud.horizon_semantic_weight_gamma).toFixed(2)}` : '';
+                const wStr = ud.walk_forward_shrinkage_omega !== undefined ? `ω:${Number(ud.walk_forward_shrinkage_omega).toFixed(2)}` : '';
+                const sBps = ud.total_predictive_std !== undefined ? `σ:${(Number(ud.total_predictive_std)*10000).toFixed(1)}bp` : '';
+                const tip = `Aleatoric: ${(Number(ud.aleatoric_diffusion_std || 0)*10000).toFixed(1)}bp | Epistemic: ${(Number(ud.epistemic_param_std || 0)*10000).toFixed(1)}bp | Info Certainty I(p): ${(Number(ud.information_certainty || 0)*100).toFixed(1)}%`;
+                udSub = `<div style="font-size:9.5px; color:#94a3b8; font-family:'JetBrains Mono',monospace;" title="${tip}">${gStr} ${wStr} ${sBps}</div>`;
+              }
+              return `<span style="color: ${sh.color || '#ffd166'}; font-weight:700;">${sh.action || 'NEUTRAL'}</span> <span class="mono" style="font-size:11px; opacity:0.8;">(${prefix}${shInd.toFixed(decimals)}${suffix} | ${(sh.prob_up * 100).toFixed(1)}%)</span>${bayesSub}${udSub}`;
             };
 
             const mhtr = document.createElement('tr');
