@@ -842,11 +842,22 @@
       </div>
 
       <div class="refresh-actions">
-        <label class="auto-toggle">
-          <input type="checkbox" id="auto-refresh-toggle" onchange="toggleAutoRefresh(this.checked)">
-          Auto-refresh (every 30s)
+        <label class="auto-toggle" style="display:flex; align-items:center; gap:6px;">
+          <input type="checkbox" id="auto-refresh-toggle" checked onchange="toggleAutoRefresh(this.checked)">
+          <span>Live Auto-Refresh</span>
         </label>
-        <button class="btn-refresh" id="refresh-btn" onclick="fetchRadarData()">
+        <select id="refresh-interval-select" onchange="changeRefreshInterval(this.value)"
+          style="background: var(--bg-dark); color: var(--text-main); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 5px 8px; font-size: 11px; font-weight: 600;">
+          <option value="10">10s</option>
+          <option value="15" selected>15s</option>
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+        </select>
+        <span id="refresh-countdown-badge" class="mono"
+          style="font-size: 11px; color: #00ff88; background: rgba(0, 255, 136, 0.1); border: 1px solid rgba(0, 255, 136, 0.3); border-radius: 6px; padding: 4px 8px; min-width: 78px; text-align: center;">
+          Live • 15s
+        </span>
+        <button class="btn-refresh" id="refresh-btn" onclick="fetchRadarData(true)">
           <span id="refresh-icon">🔄</span> Refresh CFDs
         </button>
       </div>
@@ -1618,16 +1629,56 @@
       let currentModelVariant = 'macro_full';
       let currentEngineMode = 'jev_ai';
       let latestData = null;
-      let autoRefreshInterval = null;
+      let autoRefreshEnabled = true;
+      let refreshIntervalSec = 15;
+      let countdownSec = 15;
+      let countdownTimer = null;
+      let isFetchingRadar = false;
 
-      async function fetchRadarData() {
+      function updateCountdownBadge(statusText = null) {
+        const badge = document.getElementById('refresh-countdown-badge');
+        if (!badge) return;
+        if (statusText) {
+          badge.innerText = statusText;
+          badge.style.color = '#38bdf8';
+          badge.style.borderColor = 'rgba(56, 189, 248, 0.4)';
+          badge.style.background = 'rgba(56, 189, 248, 0.12)';
+          return;
+        }
+        if (!autoRefreshEnabled) {
+          badge.innerText = 'Paused';
+          badge.style.color = '#94a3b8';
+          badge.style.borderColor = 'rgba(148, 163, 184, 0.3)';
+          badge.style.background = 'rgba(148, 163, 184, 0.08)';
+        } else if (document.hidden) {
+          badge.innerText = 'Tab Hidden';
+          badge.style.color = '#fbbf24';
+          badge.style.borderColor = 'rgba(251, 191, 36, 0.35)';
+          badge.style.background = 'rgba(251, 191, 36, 0.1)';
+        } else {
+          badge.innerText = `Live • ${countdownSec}s`;
+          badge.style.color = '#00ff88';
+          badge.style.borderColor = 'rgba(0, 255, 136, 0.3)';
+          badge.style.background = 'rgba(0, 255, 136, 0.1)';
+        }
+      }
+
+      async function fetchRadarData(isManual = false) {
+        if (isFetchingRadar) return;
+        isFetchingRadar = true;
+
         const refreshBtn = document.getElementById('refresh-btn');
         const refreshIcon = document.getElementById('refresh-icon');
         refreshIcon.classList.add('spin');
         refreshBtn.disabled = true;
+        updateCountdownBadge('Updating…');
 
         try {
-          const response = await fetch(`/api/radar?timeframe=${currentTimeframe}&model_variant=${currentModelVariant}&engine_mode=${currentEngineMode}`);
+          const url = `/api/radar?timeframe=${currentTimeframe}&model_variant=${currentModelVariant}&engine_mode=${currentEngineMode}&_t=${Date.now()}`;
+          const response = await fetch(url, {
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+          });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const data = await response.json();
           latestData = data;
@@ -1636,8 +1687,11 @@
         } catch (err) {
           console.error("Fetch radar error:", err);
         } finally {
+          isFetchingRadar = false;
           refreshIcon.classList.remove('spin');
           refreshBtn.disabled = false;
+          countdownSec = refreshIntervalSec;
+          updateCountdownBadge();
         }
       }
 
@@ -2646,13 +2700,47 @@
         }
       }
 
-      function toggleAutoRefresh(enable) {
-        if (enable) {
-          autoRefreshInterval = setInterval(fetchRadarData, 30000);
-        } else {
-          clearInterval(autoRefreshInterval);
+      function startAutoRefreshLoop() {
+        if (countdownTimer) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
         }
+        countdownSec = refreshIntervalSec;
+        updateCountdownBadge();
+        if (!autoRefreshEnabled) return;
+
+        countdownTimer = setInterval(() => {
+          if (!autoRefreshEnabled || document.hidden || isFetchingRadar) {
+            if (!isFetchingRadar) updateCountdownBadge();
+            return;
+          }
+          countdownSec -= 1;
+          if (countdownSec <= 0) {
+            fetchRadarData(false);
+          } else {
+            updateCountdownBadge();
+          }
+        }, 1000);
       }
+
+      function toggleAutoRefresh(enable) {
+        autoRefreshEnabled = Boolean(enable);
+        startAutoRefreshLoop();
+      }
+
+      function changeRefreshInterval(secVal) {
+        const parsed = parseInt(secVal, 10);
+        refreshIntervalSec = Number.isFinite(parsed) && parsed >= 5 ? parsed : 15;
+        startAutoRefreshLoop();
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && autoRefreshEnabled && !isFetchingRadar) {
+          fetchRadarData(false);
+        } else {
+          updateCountdownBadge();
+        }
+      });
 
       // Render AIS Visual Analytics
       function renderAISAnalytics(brentSig) {
@@ -2924,8 +3012,11 @@
         }
       };
 
-      // Initial load
-      fetchRadarData();
+      // Initial load + start live real-time auto-refresh loop immediately
+      fetchRadarData(false).then(() => {
+        const toggleEl = document.getElementById('auto-refresh-toggle');
+        toggleAutoRefresh(toggleEl ? toggleEl.checked : true);
+      });
     </script>
 </body>
 

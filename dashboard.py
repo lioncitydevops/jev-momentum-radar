@@ -765,7 +765,7 @@ with ctrl_col3:
     st.button("🔄 Refresh Radar Now", use_container_width=True)
 
 with ctrl_col4:
-    auto_refresh = st.checkbox("Auto-refresh (every 10s)", value=False)
+    auto_refresh = st.checkbox("Auto-refresh (every 10s)", value=True)
 
 # Fetch raw data for all assets first to enable cross-asset conditioning
 raw_dfs = {}
