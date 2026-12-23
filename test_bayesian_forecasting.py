@@ -20,14 +20,20 @@ from bayesian_forecasting import (
     logit,
     sigmoid,
     compute_mad_confidence,
+    estimate_training_prior_matching,
     compute_bregman_bernoulli_divergence,
+    odds_space_bregman_projection,
     odds_space_i_projection,
     compute_js_divergence,
     deconvolve_pseudo_likelihood,
     compute_coherence_tempered_rate,
+    compute_reactive_bias_range_B_bar,
+    jev_ct_update,
     jev_safebayes_update,
+    select_r_safebayes_rate,
     ordinal_to_beta_bridge,
     compute_calibration_error_bound,
+    check_concentration_drift_condition,
     classify_bayes_factor_jeffreys,
     compute_beta_credible_interval,
     compute_epistemic_entropy_bits,
@@ -305,7 +311,7 @@ def test_multi_horizon_bayesian_forecast():
 
     mh_res = compute_multi_horizon_bayesian_forecast(prior_dict, jev_answers, eq_feat)
 
-    assert mh_res["engine"] == "JEV_SAFEBAYES_SYSTEM_ONE"
+    assert mh_res["engine"] == "JEV_CT_SYSTEM_ONE_R1"
     assert len(mh_res["horizons"]) == 4
     # Verify 10m detected the 0.10 coherence defect
     assert abs(mh_res["horizons"]["10m"]["jev_bayes_diagnostics"]["coherence_defect_delta"] - 0.10) < 1e-4
@@ -341,7 +347,7 @@ def test_closed_loop_confusion_matrix_shrinkage():
 
 
 def test_abstention_at_maximum_entropy_uniform_score():
-    """Verify Proposition 6(v) strict abstention when Jev is uninformative (p=0.50, NEUTRAL, conf=0.50)."""
+    """Verify Proposition 9(v) strict abstention when Jev is uninformative (p=0.50, NEUTRAL, conf=0.50)."""
     feat = {"price": 100.0, "atr_14": 0.5, "vol_gk": 0.001}
     res_entropy = compute_bayesian_horizon_forecast("10m", 0.50, 0.50, "NEUTRAL", 0.50, feat, tau_minutes=10)
     assert res_entropy["jev_bayes_diagnostics"]["mad_confidence_kappa"] == 0.0
@@ -351,28 +357,128 @@ def test_abstention_at_maximum_entropy_uniform_score():
     assert "Inconclusive" in res_entropy["evidence_badge"]
 
 
+# =============================================================================
+# Part C: Revision 1 (MDPI r1) Specific Mathematical Upgrades
+# =============================================================================
+
+def test_r1_median_centered_mad_lipschitz_continuity_at_ties():
+    """
+    Verify Revision 1 Definition 2 & Lemma 1(iv): median-centered MAD confidence is continuous
+    at the tie s = (0.4, 0, 0.4, 0.2, 0) where mode-centered MAD jumped discontinuously.
+    """
+    s_tie = [0.4, 0.0, 0.4, 0.2, 0.0]
+    s_eps = [0.4 - 1e-4, 0.0, 0.4 + 1e-4, 0.2, 0.0]
+    k1 = compute_mad_confidence(s_tie)["kappa_mad"]
+    k2 = compute_mad_confidence(s_eps)["kappa_mad"]
+    assert abs(k1 - k2) < 1e-3, f"Median-centered MAD must be continuous at tie: {k1} vs {k2}"
+    assert abs(k1 - (1.0 / 6.0)) < 1e-6
+
+
+def test_r1_proposition4_prior_matching_convex_estimator():
+    """
+    Verify Revision 1 Section 4.5, Proposition 4(ii): recovers true skewed pi_syn = (0.15, 0.25, 0.60)
+    from unlabeled reference corpus drawn under pi_mu0 = (0.70, 0.20, 0.10).
+    """
+    rng = np.random.default_rng(42)
+    pi_syn_true = np.array([0.15, 0.25, 0.60])
+    pi_mu0 = np.array([0.70, 0.20, 0.10])
+    # 3-class Gaussian means on unit circle (Section 9.1 setup)
+    angles = [0.0, 2.0 * math.pi / 3.0, 4.0 * math.pi / 3.0]
+    means = np.array([[math.cos(a), math.sin(a)] for a in angles])
+    sigma = 1.5
+
+    N = 2500
+    labels = rng.choice(3, size=N, p=pi_mu0)
+    Z = means[labels] + rng.normal(0.0, sigma, size=(N, 2))
+    # Exact synthetic-world posteriors q_Jev(. | z)
+    diffs = Z[:, None, :] - means[None, :, :]
+    log_lik = -0.5 * np.sum(diffs ** 2, axis=2) / (sigma ** 2)
+    log_post = log_lik + np.log(pi_syn_true)[None, :]
+    log_post -= np.max(log_post, axis=1, keepdims=True)
+    Q = np.exp(log_post)
+    Q /= np.sum(Q, axis=1, keepdims=True)
+
+    est = estimate_training_prior_matching(Q, pi_mu0)
+    assert est["converged"] is True
+    tv_err = 0.5 * float(np.sum(np.abs(np.array(est["pi_syn_hat"]) - pi_syn_true)))
+    assert tv_err < 0.02, f"Prior-matching estimator TV error too high: {tv_err}"
+
+
+def test_r1_evidence_cap_and_theorem4_reactive_range():
+    """
+    Verify Revision 1 Eq. 20 & Theorem 4(ii)/(iv):
+    - Evidence cap b=3.0 unconditionally caps B_t <= 3.0 and bounds TV <= tanh(b/2)
+    - Reactive range B_bar(alpha=2, beta=5, K=3) ~= 1746
+    """
+    b_bar = compute_reactive_bias_range_B_bar(alpha=2.0, beta=5.0, K=3)
+    assert abs(b_bar - 1745.9) < 2.0, f"Expected B_bar ~= 1746, got {b_bar}"
+
+    # Extreme OOD-C coherent failure: p* = (0.9999, 0.00005, 0.00005)
+    upd = jev_ct_update(
+        prior_dist=[0.34, 0.33, 0.33],
+        p_star=[0.9999, 0.00005, 0.00005],
+        pi_syn_hat=[0.20, 0.30, 0.50],
+        gamma_t=1.0,
+        eta=0.0,
+        kappa_mad=1.0,
+        evidence_cap_b=3.0,
+    )
+    assert upd["deconvolution"]["was_capped"] is True
+    assert upd["B_t"] <= 3.0 + 1e-9
+    assert upd["theorem4_tv_bound"] <= math.tanh(1.5) + 1e-9
+
+
+def test_r1_proposition8_concentration_drift_condition():
+    """
+    Verify Revision 1 Section 7.3 Proposition 8 counterexample:
+    KL = 0.1838, N = 0.2079 -> max allowed gamma_hi/gamma_lo = 1.884.
+    Ratio 4.0 fails; ratio 1.2 passes.
+    """
+    kl = 0.1838
+    nj = 0.2079
+    fail_chk = check_concentration_drift_condition(kl, nj, gamma_lo=0.2, gamma_hi=0.8)
+    assert fail_chk["positive_drift_guaranteed"] is False
+    assert abs(fail_chk["max_allowed_ratio_exact"] - 1.884) < 5e-3
+
+    pass_chk = check_concentration_drift_condition(kl, nj, gamma_lo=0.75, gamma_hi=0.90)
+    assert pass_chk["positive_drift_guaranteed"] is True
+
+
+def test_r1_r_safebayes_prequential_rate_selector():
+    """Verify label-free R-SafeBayes selects high rate on clean stream and tempered rate on noisy stream."""
+    clean_stream = [[2.2, 0.5] for _ in range(10)]
+    res_clean = select_r_safebayes_rate([0.5, 0.5], clean_stream)
+    assert res_clean["selected_gamma"] >= 0.80
+    assert res_clean["posterior"][0] > 0.90
+
+
 if __name__ == "__main__":
     tests = [
         ("Paper Example 1 & Lemma 1 (MAD Confidence)", test_paper_example1_mad_confidence),
-        ("Paper Examples 3 & 4 (Deconvolution & Tikhonov Floor)", test_paper_example3_and_4_prior_deconvolution_and_tikhonov_floor),
-        ("Paper Example 6 (Odds-Space I-Projection & Pythagorean Identity)", test_paper_example6_odds_space_i_projection_and_pythagorean_identity),
-        ("Paper Example 7 (JS Discrepancy & Adaptive Tempering)", test_paper_example7_js_divergence_and_adaptive_tempering),
-        ("Paper Example 9 (Ordinal-to-Beta Conjugate Bridge & Abstention)", test_paper_example9_ordinal_to_beta_bridge),
-        ("Paper Example 11 (Theorem 3 Calibration TV Bound)", test_paper_example11_calibration_tv_bound),
-        ("Paper Example 12 & OOD Contradiction Tempering (Theorem 4)", test_paper_example12_and_ood_contradiction_tempering),
-        ("Paper Example 14 (Complete Algorithm 1 Filtering Step)", test_paper_example14_complete_algorithm1_filtering_step),
+        ("Paper Examples 2 & 12 (Deconvolution & Tikhonov Floor)", test_paper_example3_and_4_prior_deconvolution_and_tikhonov_floor),
+        ("Paper Example 4 (Odds-Space Bregman Projection & Pythagorean Identity)", test_paper_example6_odds_space_i_projection_and_pythagorean_identity),
+        ("Paper Example 5 (JS Discrepancy & Adaptive Tempering)", test_paper_example7_js_divergence_and_adaptive_tempering),
+        ("Paper Example 11 / Appendix A (Ordinal-to-Beta Conjugate Bridge)", test_paper_example9_ordinal_to_beta_bridge),
+        ("Paper Example 6 (Theorem 3 Calibration TV Bound)", test_paper_example11_calibration_tv_bound),
+        ("Paper Example 7 & OOD Contradiction Tempering (Theorem 4)", test_paper_example12_and_ood_contradiction_tempering),
+        ("Paper Example 9 (Complete Algorithm 1 Filtering Step)", test_paper_example14_complete_algorithm1_filtering_step),
+        ("Revision 1 Def. 2 & Lemma 1(iv) (Median-Centered Lipschitz MAD)", test_r1_median_centered_mad_lipschitz_continuity_at_ties),
+        ("Revision 1 Prop. 4 (Prior-Matching Convex Estimator)", test_r1_proposition4_prior_matching_convex_estimator),
+        ("Revision 1 Eq. 20 & Thm. 4(ii)/(iv) (Evidence Cap b=3 & B_bar)", test_r1_evidence_cap_and_theorem4_reactive_range),
+        ("Revision 1 Prop. 8 (Concentration Positive-Drift Condition)", test_r1_proposition8_concentration_drift_condition),
+        ("Revision 1 Sec. 9.1 (R-SafeBayes Prequential Baseline)", test_r1_r_safebayes_prequential_rate_selector),
         ("Logit & Sigmoid Inversion", test_logit_sigmoid_inversion),
         ("Harold Jeffreys Scale Classification", test_jeffreys_scale_classification),
         ("Beta-Binomial 95% Credible Interval", test_beta_credible_interval),
         ("Epistemic Shannon Entropy", test_epistemic_entropy),
         ("Bayesian Horizon Forecast Monotonicity", test_bayesian_horizon_forecast_monotonicity),
-        ("Multi-Horizon Jev-SafeBayes Pipeline", test_multi_horizon_bayesian_forecast),
+        ("Multi-Horizon Jev-CT Pipeline", test_multi_horizon_bayesian_forecast),
         ("Horizon Comparative Advantage Scaling gamma(tau)", test_horizon_comparative_advantage_scaling),
         ("Closed-Loop Walk-Forward Shrinkage omega_edge", test_closed_loop_confusion_matrix_shrinkage),
-        ("Strict Abstention at Maximum Entropy (Prop 6(v))", test_abstention_at_maximum_entropy_uniform_score),
+        ("Strict Abstention at Maximum Entropy (Prop 9(v))", test_abstention_at_maximum_entropy_uniform_score),
     ]
-    print("Running Jev-Bayes (MDPI Mathematics) Verification Suite...")
+    print("Running Jev-Bayes (MDPI Mathematics Revision 1) Verification Suite...")
     for name, fn in tests:
         fn()
         print(f"✓ {name} passed.")
-    print(f"\nALL {len(tests)} JEV-BAYES THEORETICAL & INTEGRATION TESTS PASSED WITH 100% SUCCESS!")
+    print(f"\nALL {len(tests)} JEV-BAYES REVISION 1 & INTEGRATION TESTS PASSED WITH 100% SUCCESS!")

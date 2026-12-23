@@ -1,63 +1,64 @@
-# 🌐 Global Multi-CFD Momentum Radar (TypeSafe Jev System One)
+# Jev-Radar — Multi-Horizon Financial Momentum & Jev-Bayes (MDPI r1) Engine
 
-Real-time short-term CFD momentum signals and cross-market intelligence for **S&P 500 (SPX)**, **Nasdaq 100 (NDX)**, **Russell 2000 (RUT)**, **Nikkei 225 (NI225)**, and **10Y Treasury (TNX)**.
+Real-time multi-asset momentum radar uniting quantitative wave physics (`e^[A]τ` harmonic propagator), institutional OANDA 24H CFD feeds, **Jev-Bayes / Jev-CT** generalized Bayesian inference (*MDPI Mathematics* Revision 1), **LangGraph** multi-agent orchestration, and **Langfuse** observability.
 
-Powered by **TypeSafe Jev System One** models for micro-tactical execution judgments and probabilistic continuation forecasts.
-
----
-
-## 🚀 Deploying to Vercel (Step-by-Step)
-
-This repository is optimized for instant deployment on **Vercel**:
-
-1. **Push to your GitHub repository** (`https://github.com/lioncitydevops/<your-repo-name>`).
-2. Log in to [Vercel](https://vercel.com) and click **"Add New Project"** -> **"Import Git Repository"**.
-3. Select this repository.
-4. In the **Environment Variables** section on Vercel:
-   - Key: `TYPESAFE_API_KEY`
-   - Value: `<your-typesafe-api-key>`
-5. Click **"Deploy"**!
-6. Vercel will build and serve your web dashboard live at `https://<your-project>.vercel.app`.
+**Production Dashboard:** [https://jevshorttermmomentum.vercel.app](https://jevshorttermmomentum.vercel.app)
 
 ---
 
-## ⚡ Architecture & Features
+## Clean Project Architecture
 
-- **Frontend (`public/index.html`)**: Sleek dark-mode interface with glassmorphism, responsive grid, dynamic continuation probability meters, cross-market CFD relative strength matrix, and interactive deep-dive TradingView CFD charts with Session VWAP.
-- **Serverless API (`api/index.py`)**: Stateless Vercel serverless function that fetches real-time market data from TradingView CFD Scanners & Yahoo Finance CFD tickers, computes technical metrics (VWAP z-score, 14-RSI, multi-scale momentum), and queries TypeSafe Jev System One API.
-- **Streamlit Local App (`dashboard.py`)**: Desktop/local multi-asset CFD dashboard executable via `Launch_Signal_App.bat`.
-- **TradingView Bridge (`tradingview_jev_bridge.py` & `.pine`)**: Webhook bridge connecting TradingView Pine Script alerts directly into TypeSafe Jev.
-
----
-
-## 💻 Local Development
-
-### 1. Setup Environment
-```bash
-python -m venv venv
-# Windows:
-venv\Scripts\activate
-# Linux/Mac:
-source venv/bin/activate
-
-pip install -r requirements.txt
+```
+├── api/
+│   └── index.py                      # FastAPI serverless entrypoint (/api/radar, /api/agent-health, /api/brent-futures-curve)
+├── public/
+│   └── index.html                    # Glassmorphic Web Radar Dashboard
+├── src/
+│   └── jev_radar/                    # Core modular Python package
+│       ├── config.py                 # Centralized Jev-CT hyperparameters & horizon weights
+│       ├── jev_bayes.py              # Complete Jev-Bayes MDPI r1 mathematical engine
+│       ├── jev_client.py             # Unified TypeSafe Jev System One HTTP client & null-state anchor
+│       ├── graph.py                  # LangGraph StateGraph orchestrator + 6-invariant evaluator
+│       ├── observability.py          # Langfuse v5 @observe tracing, live scores & local ring buffer
+│       └── formatting.py             # Shared horizon packer & badge styling
+├── bayesian_forecasting.py           # Backward-compatible facade over src/jev_radar/jev_bayes.py
+├── multi_horizon_momentum.py         # 1m/10m/30m/1h wave propagator & multi-horizon pipeline
+├── macro_conditioned_momentum.py     # Model A/B macro conditioning & Nikkei FX/Equity 2-factor decomposition
+├── maritime_brent_momentum.py        # AIS tanker telemetry & Brent forward curve model
+├── oanda_feed.py                     # OANDA 24H institutional CFD feed (18 instruments, 2Y/5Y/10Y/30Y UST)
+├── dashboard.py                      # Local Streamlit dashboard
+├── docs/
+│   ├── Jev-Bayes_MDPI_Mathematics_preview_r1.pdf  # Canonical Revision 1 paper (merged from Bayesian_JEV_AntiGravity)
+│   ├── nanoHUB-U-WAVES-L1.1-S2024-slides.pdf
+│   └── archive/                      # Superseded paper drafts
+├── tests/
+│   └── test_langgraph_agent.py       # LangGraph StateGraph, guardrails, Langfuse & /api/agent-health tests
+├── legacy/                           # Archived early prototype scripts
+├── METHODOLOGY.md                    # Full mathematical & agentic specification
+└── pyproject.toml                    # Dependencies (FastAPI, LangGraph, Langfuse) & pytest config
 ```
 
-### 2. Configure API Keys
-Create or update `.env` in the root directory:
+## Environment Configuration (`.env`)
+
 ```env
-TYPESAFE_API_KEY=your_typesafe_api_key_here
+TYPESAFE_API_KEY=...
+OANDA_API_KEY=...
+OANDA_ENVIRONMENT=live
 
-# Optional: OANDA v20 Real-Time Zero-Delay CFD Feed (24/5 streaming)
-OANDA_API_KEY=your_oanda_personal_access_token_here
-OANDA_ENVIRONMENT=practice  # or 'live'
+# Optional — enables live Langfuse v5 cloud tracing & automatic score logging:
+LANGFUSE_PUBLIC_KEY=...
+LANGFUSE_SECRET_KEY=...
+LANGFUSE_HOST=https://cloud.langfuse.com
 ```
 
-> **Note on Price Lag**: Yahoo Finance free quotes are delayed by 15-20 minutes and do not update outside regular US cash market hours. Connecting your free **OANDA Practice Account API Token** enables continuous 24/5 zero-lag institutional CFD pricing for S&P 500 (`SPX500_USD`), Nasdaq 100 (`NAS100_USD`), Russell 2000 (`US2000_USD`), Nikkei 225 (`JP225_USD`), and US Treasuries (`USB10Y_USD`).
+When Langfuse credentials are not configured, tracing degrades gracefully to an in-memory audit ring-buffer inspectable at `GET /api/agent-health`.
 
-### 3. Run Streamlit Dashboard
-```bash
-streamlit run dashboard.py
+## Verification
+
+```powershell
+python test_bayesian_forecasting.py
+python tests/test_langgraph_agent.py
+python test_macro_models.py
+python test_multi_horizon.py
+python test_maritime_brent.py
 ```
-Or double-click `Launch_Signal_App.bat`.
-You can also toggle between OANDA Real-Time and Yahoo Finance directly within the dashboard sidebar.

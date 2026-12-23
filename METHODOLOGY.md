@@ -466,140 +466,96 @@ Web Radar Dashboard (https://jevshorttermmomentum.vercel.app)
 
 ---
 
-## 8. Jev-Bayes: Prior-Deconvolved and Coherence-Tempered Bayesian Inference
+## 8. Jev-Bayes (Revision 1): Prior-Deconvolved and Coherence-Tempered Bayesian Inference
 
-This section aligns the forecasting engine with the formal generalized Bayesian framework **Jev-Bayes / Jev-SafeBayes** (*"Prior-Deconvolved and Coherence-Tempered Bayesian Inference via Calibrated Discriminative Oracles"*, MDPI *Mathematics*).
+This section aligns the forecasting engine with Revision 1 of **[docs/Jev-Bayes_MDPI_Mathematics_preview_r1.pdf](docs/Jev-Bayes_MDPI_Mathematics_preview_r1.pdf)** (*"Prior-Deconvolved and Coherence-Tempered Bayesian Inference via Calibrated Discriminative Oracles"*, MDPI *Mathematics*, `Jev-CT`), merged from `Bayesian_JEV_AntiGravity`.
 
 ### 8.1 Motivation & Three Failure Modes of Naive Discriminative Chaining
-In real-time financial forecasting, unstructured state telemetry $x_t \in \mathcal{X}$ (multi-asset microstructure narratives, macro yield curve regimes, and maritime AIS disruption reports) lacks a tractable generative density $p(x_t \mid \theta)$. TypeSafe AI's **Jev** ("System One") acts as a calibrated discriminative decision oracle trained via Reinforcement Learning for Calibrated Decisions (RLCD), returning three typed primitives in a single parallel call:
-- **Boolean (`Noul`)**: Parallel binary marginals $\mathcal{J}_{\text{Noul}}(x; H_k) = r_k(x) \in (0, 1)$ for each hypothesis $H_k = \{\theta = \theta_k\}$; not constrained to lie on the simplex $\Delta^{K-1}$.
+In real-time financial forecasting, unstructured state telemetry $x_t \in \mathcal{X}$ lacks a tractable generative density $p(x_t \mid \theta)$. TypeSafe AI's **Jev** ("System One") acts as a calibrated discriminative decision oracle returning three typed primitives in one parallel call:
+- **Boolean (`Noul`)**: Parallel binary marginals $\mathcal{J}_{\text{Noul}}(x; H_k) = r_k(x) \in (0, 1)$; not constrained to lie on the simplex $\Delta^{K-1}$.
 - **Categorical (`Choice`)**: Joint simplex distribution $\mathcal{J}_{\text{Choice}}(x; \Theta) = q(x) \in \text{int}(\Delta^{K-1})$.
-- **Ordinal (`Score`)**: Rubric distribution $\mathcal{J}_{\text{Score}}(x; \mathcal{S}) = s(x) \in \Delta^{n-1}$ over $\mathcal{S} = \{0, 1, \dots, n-1\}$ with mean $\mu_s(x) = \sum_i i s_i(x)$.
+- **Ordinal (`Score`)**: Rubric distribution $\mathcal{J}_{\text{Score}}(x; \mathcal{S}) = s(x) \in \Delta^{n-1}$ over $\mathcal{S} = \{0, 1, \dots, n-1\}$.
 
-Treating Jev's outputs naively as likelihoods in Bayes' rule encounters three fundamental mathematical problems:
-1. **Discriminative vs. Likelihood Semantics (Prior Contamination, Proposition 1)**: Under RLCD calibration, Jev outputs a synthetic-world posterior $q_{\text{Jev}}(\theta_k \mid x) \propto P_{\text{syn}}(x \mid \theta_k)\,\pi_{\text{syn}}(\theta_k)$. Chaining $q_{\text{Jev}}$ across $T$ observations raises the internal synthetic prior to the $T$-th power:
-   $$\log\frac{\pi_T^{\text{nv}}(\theta_j)}{\pi_T^{\text{nv}}(\theta_k)} = \log\frac{\pi(\theta_j \mid x_{1:T})}{\pi(\theta_k \mid x_{1:T})} + T\log\frac{\pi_{\text{syn}}(\theta_j)}{\pi_{\text{syn}}(\theta_k)}$$
-   driving the naive posterior toward $\arg\max_\theta \pi_{\text{syn}}(\theta)$ even under completely uninformative observations.
-2. **Marginal–Joint Incoherence**: Parallel binary `Noul` queries yield superior marginal calibration relative to a single $K$-way `Choice` query, yet their probabilities need not sum to $1$ ($\delta(x) = |1 - \sum_{k=1}^K r_k(x)| > 0$).
-3. **Synthetic Misspecification & OOD Fragility**: Distribution shifts (e.g., sudden macro shocks or flash liquidity vacuums) between synthetic training data and live deployment can yield overconfident pseudo-likelihoods that overwhelm an informative quantitative domain prior.
+Naively chaining $q_{\text{Jev}}(\theta \mid x_t)$ in Bayes' rule fails in three ways: (1) **Prior contamination** ($\pi_{\text{syn}}(\theta)^T$, Proposition 1), (2) **Marginal–joint incoherence** ($\delta(x) = |1 - \sum_k r_k(x)| > 0$), and (3) **Synthetic misspecification / OOD fragility**.
 
 ---
 
-### 8.2 Implicit-Prior Deconvolution via Null-State Anchoring & Tikhonov Floor
+### 8.2 Implicit-Prior Deconvolution, Tikhonov Floor & Convex Prior-Matching Anchor
 
-To eliminate synthetic prior contamination, the oracle's implicit prior $\pi_{\text{syn}}(\theta_k)$ is estimated offline via **null-state anchoring** on a maximally uninformative state $x_\varnothing$ (e.g., empty JSON `{}`), or stabilized via **reference-measure anchoring** over an unlabeled domain corpus $\mu_0$:
-
-$$\hat{\pi}_{\text{syn}}(\theta_k) = q_{\text{Jev}}(\theta_k \mid x_\varnothing), \qquad \hat{\pi}_{\text{syn}}^{\mu_0}(\theta_k) = \frac{1}{N}\sum_{j=1}^N p_k^*\!\left(x_j^{(0)}\right)$$
-
-Given a reconciled simplex vector $p^*(x) \in \Delta^{K-1}$ and Tikhonov regularization floor $\eta \ge 0$ (default $\eta = 0.01$), the **prior-deconvolved pseudo-likelihood** and pairwise **Jev-Bayes Factor ($\text{JBF}$)** are:
-
-$$\tilde{L}_{\text{Jev}}(\theta_k; x) = \frac{p_k^*(x)}{\hat{\pi}_{\text{syn}}(\theta_k) + \eta}, \qquad \text{JBF}_{j,k}(x) = \frac{\tilde{L}_{\text{Jev}}(\theta_j; x)}{\tilde{L}_{\text{Jev}}(\theta_k; x)}$$
-
-- **Exact Sequential Deconvolution (Theorem 1)**: Under zero calibration gap ($\epsilon_{\text{cal}} = 0$), $\eta = 0$, and null-state invariance $P_{\text{syn}}(x_\varnothing \mid \theta_k) \equiv c_\varnothing$, the normalized deconvolved product recovers the exact Bayesian posterior $\tilde{\pi}_T(\theta_k) = \pi(\theta_k \mid x_{1:T})$ for every prior $\pi_0$.
-- **Floor Bias & Influence Cap (Proposition 2)**: A positive Tikhonov floor $\eta > 0$ caps $\tilde{L}_{\text{Jev}}(\theta_k; x) \le 1/\eta$ while bounding per-step log-JBF distortion by $|\log \text{JBF}_{j,k}(x) - \log \text{JBF}_{j,k}^{(0)}(x)| \le \log(1 + \eta / \hat{\pi}_{\min})$.
-- **Dependent Streams — Cumulative-Context Telescoping (Proposition 3)**: When observations are temporally correlated (such as intraday price tapes or news streams), querying the oracle on cumulative context yields exact telescoping deconvolution $\tilde{L}_{\text{tel}}(\theta; x_t \mid x_{1:t-1}) = q_{\text{Jev}}(\theta \mid x_{1:t}) / q_{\text{Jev}}(\theta \mid x_{1:t-1})$ without requiring conditional independence.
+1. **Null-State Anchoring (Section 4.2, Eq. 6–8, Theorem 1)**: Estimate $\hat{\pi}_{\text{syn}}(\theta_k) = q_{\text{Jev}}(\theta_k \mid x_\varnothing)$ on a content-free null state $x_\varnothing = \texttt{\{\}}$, yielding exact sequential deconvolution under pointwise calibration and null-state invariance.
+2. **Tikhonov Floor & Evidence Cap (Section 4.3 Prop. 2 & Section 6.1 Eq. 20)**:
+   $$\tilde{L}_{\text{Jev}}(\theta_k; x) = \frac{p_k^*(x)}{\hat{\pi}_{\text{syn}}(\theta_k) + \eta}, \qquad \ell_k^b(x) = \text{clip}_{[-b, b]}\!\left(\ln \tilde{L}_{\text{Jev}}(\theta_k; x)\right)$$
+   with default Tikhonov floor $\eta = 0.01$ and symmetric evidence cap $b = 3.0$ (guarding unconditionally against coherent shared OOD-C failures where diagnostics are blind).
+3. **Prior-Matching Convex Estimator Without a Null State (Section 4.5, Proposition 4, Eq. 11–12)**:
+   When no trustworthy null state exists, plain averaging over an unlabeled corpus is biased. Given corpus class frequencies $\pi_{\mu_0} \in \text{int}(\Delta^{K-1})$, $\hat{\pi}_{\text{syn}}^{\text{pm}}$ is uniquely and consistently recovered by minimizing the convex criterion:
+   $$G_N(u) = \frac{1}{N}\sum_{j=1}^N \ln\sum_{k=1}^K q_k(x_j^{(0)}) e^{u_k} - \sum_{k=1}^K \pi_{\mu_0}(\theta_k) u_k, \qquad \hat{\pi}_{\text{syn}}^{\text{pm}}(\theta_k) \propto \pi_{\mu_0}(\theta_k) e^{-\hat{u}_k}$$
+   Implemented in `estimate_training_prior_matching()` via MLLS/EM fixed-point iteration.
 
 ---
 
-### 8.3 Odds-Space Bregman I-Projection of Parallel `Noul` Primitives
+### 8.3 Odds-Space Bregman Projection of Parallel `Noul` Primitives
 
-Given parallel binary `Noul` outputs $r(x) \in (0, 1)^K$ with coherence defect $\delta(x) = |1 - \sum_{k=1}^K r_k(x)|$, naive $L_1$ renormalization $r / \sum_k r_k$ distorts log-odds ratios near the boundaries of $(0, 1)$. Instead, Jev-Bayes projects $r(x)$ onto the probability simplex $\Delta^{K-1}$ under the **composite Bernoulli Kullback–Leibler (Bregman) divergence** (Lemma 2):
+Rather than $L_1$ renormalization (Csiszár's I-projection of generalized KL), which distorts odds ratios near $0$ and $1$, Jev-Bayes projects $r(x) \in (0,1)^K$ onto $\Delta^{K-1}$ under the separable **composite Bernoulli Bregman divergence** (Section 5, Lemma 2, Theorem 2, Proposition 5, Corollary 1):
 
-$$D(p \parallel r) = \sum_{k=1}^K \left[ p_k \ln\frac{p_k}{r_k} + (1 - p_k)\ln\frac{1 - p_k}{1 - r_k} \right], \qquad p^*(x) = \arg\min_{p \in \Delta^{K-1}} D(p \parallel r(x))$$
+$$D(p \parallel r) = \sum_{k=1}^K \left[ p_k \ln\frac{p_k}{r_k} + (1 - p_k)\ln\frac{1 - p_k}{1 - r_k} \right], \qquad p_k^* = \sigma\!\left(\text{logit}(r_k) - \lambda^*\right)$$
 
-- **Existence, Uniqueness & Dual Form (Theorem 2)**: The unique interior solution is an exponential-family ($e$-flat) tilt in log-odds space:
-  $$p_k^* = \sigma\!\left(\text{logit}(r_k) - \lambda^*\right), \qquad g(\lambda^*) = \sum_{k=1}^K \sigma\!\left(\text{logit}(r_k) - \lambda^*\right) - 1 = 0$$
-- **Geometric & Algebraic Guarantees (Proposition 4 & Corollary 1)**:
-  1. **Exact Log-Odds-Ratio Preservation**: $\text{logit}(p_j^*) - \text{logit}(p_k^*) = \text{logit}(r_j) - \text{logit}(r_k)$ for all $j, k$.
-  2. **Pythagorean Optimality Identity**: For every $p \in \Delta^{K-1}$, $D(p \parallel r) = D(p \parallel p^*) + D(p^* \parallel r)$, proving $p^*$ loses strictly less information than $L_1$ normalization.
-  3. **Globally Convergent Solver**: Safeguarded Newton–Bisection on the exact root bracket $\lambda^* \in [\min_k \ell_k - \text{logit}(1/K), \; \max_k \ell_k - \text{logit}(1/K)]$ converges in $O(K \log(W/\tau))$ with quadratic local speed.
-- **Cross-Primitive Jensen–Shannon Discrepancy**: Comparing the I-projected `Noul` simplex $p^*(x)$ against the simultaneous `Choice` joint distribution $q(x)$ yields:
-  $$\Delta_{\text{JS}}(x) = \text{JS}\!\left(p^*(x) \parallel q(x)\right) \in [0, \ln 2]$$
+- **Log-Odds-Ratio Preservation & Pythagorean Identity (Proposition 5)**: $\text{logit}(p_j^*) - \text{logit}(p_k^*) = \ell_j - \ell_k$ and $D(p \parallel r) = D(p \parallel p^*) + D(p^* \parallel r)$.
+- **Normalized Defect (Remark 2)**: $\bar{\delta}(x) = \delta(x) / (K - 1) \in [0, 1)$.
+- **Cross-Primitive Jensen–Shannon Discrepancy (Eq. 18)**: $\Delta_{\text{JS}}(x) = \text{JS}(p^*(x) \parallel q(x)) \in [0, \ln 2]$.
 
 ---
 
-### 8.4 Coherence-Tempered Generalized Bayes (`Jev-SafeBayes`) & Financial Extension
+### 8.4 Coherence-Tempered Generalized Bayes (`Jev-CT`), Lipschitz MAD Confidence & Guarantees
 
-#### 1. MAD Confidence for Ordinal `Score` Rubrics (Definition 2 & Lemma 1)
-For a meta-clarity `Score` distribution $s_{\text{meta}}(x_t) \in \Delta^{n-1}$ on $\{0, \dots, n-1\}$ with lower-median mode $\text{mode}(s)$, mean absolute deviation $\text{MAD}(s) = \sum_i s_i |i - \text{mode}(s)|$, and uniform baseline $\text{MAD}_{\text{unif}} = \min_m \frac{1}{n}\sum_{i=0}^{n-1} |i - m|$:
-
-$$\kappa_{\text{MAD}}(s) = \max\!\left(0, \; 1 - \frac{\text{MAD}(s)}{\text{MAD}_{\text{unif}}}\right) \in [0, 1]$$
-
-with $\kappa_{\text{MAD}}(s) = 1$ iff $s$ is a point mass and $\kappa_{\text{MAD}}(u) = 0$ for the uniform distribution $u$.
-
-#### 2. Adaptive Coherence-Tempered Learning Rate & Gibbs Update (Algorithm 1, Proposition 5)
-Using cross-primitive violations of probability axioms ($\delta, \Delta_{\text{JS}}$) and rubric sharpness ($\kappa_{\text{MAD}}$), the **Jev-SafeBayes** state-dependent learning rate (default sensitivities $\alpha = 2.0, \; \beta = 5.0$) is:
-
-$$\gamma_{\text{JSB}}(x_t) = \kappa_{\text{MAD}}\!\left(s_{\text{meta}}(x_t)\right)\,\exp\!\left(-\alpha\,\delta(x_t) - \beta\,\Delta_{\text{JS}}(x_t)\right) \in [0, 1]$$
-
-Fusing structured quantitative observations $p(y_t \mid \theta_k)$ (microstructure tape & wave propagator) with deconvolved semantic oracle evidence gives the **Gibbs posterior update** (Algorithm 1):
-
-$$\pi_t(\theta_k) \propto \pi_{t-1}(\theta_k)\,p(y_t \mid \theta_k)\left(\frac{p_k^*(x_t)}{\hat{\pi}_{\text{syn}}(\theta_k) + \eta}\right)^{\gamma(x_t)}$$
-
-By **Proposition 5 (Variational Characterization)**, $\pi_t$ uniquely minimizes the free-energy trade-off $\mathcal{L}_t(\rho) = \mathbb{E}_\rho[\ell_t(\theta)] + D_{\text{KL}}(\rho \parallel \pi_{t-1})$, where $\ell_t(\theta) = -\ln p(y_t \mid \theta) - \gamma(x_t)\ln \tilde{L}_{\text{Jev}}(\theta; x_t)$.
-
-#### 3. Multi-Horizon Financial Comparative Advantage & Walk-Forward Shrinkage
-In multi-horizon financial trading ($\Theta = \{\theta_{\text{up}}, \theta_{\text{down}}\}$), the coherence-tempered rate $\gamma_{\text{JSB}}(x_t)$ is further scaled by two domain-specific precision factors:
-- **Horizon Comparative Advantage $\gamma_\tau$**: Mechanical wave propagation dominates $1\text{m}$ microstructure ($\gamma_{1\text{m}} = 0.35$), while semantic macro regime inference expands over longer horizons ($\gamma_{10\text{m}} = 0.85, \; \gamma_{30\text{m}} = 1.15, \; \gamma_{1\text{h}} = 1.50$).
-- **Closed-Loop Walk-Forward Empirical Shrinkage $\omega_{\text{edge}}(\tau)$**: $\omega_{\text{edge}}(\tau) = \text{clip}(0.60 + 0.07 \cdot (\text{HitRate}(\tau) - 50\%), \; 0.20, \; 1.35)$, automatically throttling oracle influence during structural regime breaks.
+1. **Median-Centered Lipschitz MAD Confidence (Revision 1 Def. 2 & Lemma 1(iv))**:
+   $$\text{MAD}(s) = \min_{m \in \mathbb{R}} \sum_{i=0}^{n-1} s_i |i - m|, \qquad \kappa_{\text{MAD}}(s) = \max\!\left(0, \; 1 - \frac{\text{MAD}(s)}{\text{MAD}_{\text{unif}}}\right) \in [0, 1]$$
+   Centering at the median eliminates the tie-discontinuity of mode-centering and guarantees Lipschitz continuity on $\Delta^{n-1}$.
+2. **Adaptive Rate & Capped Gibbs Posterior (Algorithm 1, Eq. 19–21, Proposition 6)**:
+   $$\gamma_{\text{CT}}(x_t) = \kappa_{\text{MAD}}(s_{\text{meta}}(x_t)) \exp\!\left(-\alpha\,\delta(x_t) - \beta\,\Delta_{\text{JS}}(x_t)\right) \in [0, 1] \quad (\alpha = 2.0, \; \beta = 5.0)$$
+   $$\pi_t(\theta_k) \propto \pi_{t-1}(\theta_k)\, p(y_t \mid \theta_k)\, \exp\!\left(\gamma(x_t)\,\ell_k^b(x_t)\right)$$
+   Coupled in financial horizons with comparative advantage $\gamma_\tau \in \{0.35, 0.85, 1.15, 1.50\}$ and walk-forward empirical shrinkage $\omega_{\text{edge}}(\tau) \in [0.20, 1.35]$.
+3. **Finite-Sample Guarantees (Section 7, Lemma 4, Theorems 3–5, Propositions 7–8)**:
+   - **Calibration Bound (Theorem 3)**: $\|\pi_T^* - \tilde{\pi}_T\|_{\text{TV}} \le \tanh(\Delta_T / 2)$.
+   - **One-Step OOD Influence & Exact Reactive Range (Theorem 4(i)–(iv))**:
+     - Always: $\|\pi_t^\circ - \pi_t\|_{\text{TV}} \le \tanh(\gamma(x_t) B_t / 2)$.
+     - Capped ($b < \infty$): unconditionally bounded by $\tanh(\kappa_t b / 2) \le \tanh(b / 2)$ even under OOD-C coherent shared failure.
+     - Reactive diagnostics hold over $B_t < \bar{B}(\alpha, \beta, K) = \exp(\alpha(K - 1) + \beta \ln 2) - 1$, yielding uniform ceiling $\tanh(\kappa_t / 2) \le 0.462$.
+   - **Exponential Concentration & Checkable Drift (Theorem 5 & Proposition 8)**: Positive drift is guaranteed when $\gamma_{\text{lo}}\text{KL}_j - (\gamma_{\text{hi}} - \gamma_{\text{lo}})N_j - 2\gamma_{\text{hi}}\bar{\epsilon} > 0$.
+   - **Label-Free Global Baseline (`R-SafeBayes`, Section 9.1)**: Implemented in `select_r_safebayes_rate()` minimizing prequential randomized log-loss.
+4. **Appendix A Ordinal-to-Beta Conjugate Bridge (Proposition 9, Eq. 32)** & **Continuous Lognormal Predictive Price Envelopes** with orthogonal aleatoric/epistemic variance decomposition $\sigma_{\text{pred}}^2(\tau) = \sigma_{\text{param}}^2 + \sigma_{\text{diff}}^2$.
 
 ---
 
-### 8.5 Ordinal-to-Beta Conjugate Bridge & Harold Jeffreys Evidence Scale
+## 9. LangGraph Multi-Agent Orchestration & Langfuse Observability
 
-#### 1. Ordinal-to-Beta Conjugate Bridge (Section 7, Eq. 19, Proposition 6)
-For a continuous rate $\phi \in (0, 1)$ with prior $\phi \sim \text{Beta}(a_{t-1}, b_{t-1})$, ordinal score mean $\bar{s}_t = \mu_s(x_t)/(n-1) \in [0, 1]$, MAD confidence $\kappa_t = \kappa_{\text{MAD}}(s(x_t))$, and maximal pseudo-sample size $m_0 > 0$ (default $m_0 = 5.0$):
+To keep every forecasting agent deterministic, self-verifying, and production-observable, all live forecast pipelines (`multi_horizon_momentum.py`, `macro_conditioned_momentum.py`, `maritime_brent_momentum.py`) execute through the compiled **LangGraph `StateGraph`** in `src/jev_radar/graph.py`:
 
-$$a_t = a_{t-1} + m_0 \kappa_t \bar{s}_t, \qquad b_t = b_{t-1} + m_0 \kappa_t (1 - \bar{s}_t)$$
+```
+START
+  │
+  ▼
+[quantitative_prior_agent]       ──> Validates microstructure/macro features & quantitative priors
+  │
+  ▼
+[jev_oracle_agent]               ──> Single parallel TypeSafe Jev call (Noul + Choice + Score)
+  │
+  ├── (oracle_ok == True)  ──▶ [bregman_audit_guardrail] ──▶ [jev_ct_fusion_agent]
+  └── (oracle_ok == False) ──▶ [prior_fallback_guardrail]
+  │
+  ▼
+[verify_and_score_evaluator]     ──> Audits 6 mathematical invariants + logs Langfuse scores
+  │
+  ▼
+END
+```
 
-- **Exact Conjugate Fractional Likelihood**: Equivalent to $m_0 \kappa_t$ fractional Bernoulli pseudo-trials with success rate $\bar{s}_t$.
-- **Precision, Shrinkage & Variance**: $n_t = n_{t-1} + m_0\kappa_t$, mean $m_t = w_t m_{t-1} + (1 - w_t)\bar{s}_t$, and $\text{Var}(\phi \mid \cdot) = m_t(1-m_t)/(n_t+1) \le 1/(4(n_t+1))$.
-- **Strict Abstention**: When $\kappa_t = 0$ (uniform/uninformative score), $m_0\kappa_t = 0$ and the Beta belief is strictly unchanged.
-- The **95% Bayesian Credible Interval** $[p_{\text{lower}}^{95\%}, p_{\text{upper}}^{95\%}]$ is computed via the inverse regularized incomplete beta integral $I_x^{-1}(a_t, b_t)$.
-
-#### 2. Sir Harold Jeffreys' Scientific Evidence Scale
-Every tempered Jev-Bayes Factor ($\text{JBF}_{\text{up,down}}^{\gamma}$) is classified on Sir Harold Jeffreys' scale (*Theory of Probability*, Oxford University Press):
-
-| Bayes Factor ($\text{JBF}$) | Log-Evidence ($\ln \text{JBF}$) | Harold Jeffreys Classification | Operational Action |
-|:---|:---|:---|:---|
-| $\text{JBF} \ge 100$ | $\ge 4.60$ | **Decisive Bullish Evidence** 👑 | High-conviction long expansion |
-| $30 \le \text{JBF} < 100$ | $3.40 \le \Lambda < 4.60$ | **Very Strong Bullish Evidence** 🟢 | Strong directional trend follow |
-| $10 \le \text{JBF} < 30$ | $2.30 \le \Lambda < 3.40$ | **Strong Bullish Evidence** 🟢 | Confirmed directional trend |
-| $3.2 \le \text{JBF} < 10$ | $1.16 \le \Lambda < 2.30$ | **Substantial Bullish Evidence** 🔵 | Favorable risk/reward long |
-| $1.05 \le \text{JBF} < 3.2$ | $0.05 \le \Lambda < 1.16$ | **Anecdotal Bullish Bias** 🔹 | Weak edge; strict stop loss |
-| $0.95 \le \text{JBF} < 1.05$ | $-0.05 \le \Lambda < +0.05$ | **Inconclusive / Equilibrium** ⚖️ | **HOLD CASH** (chop pruning) |
-| $0.32 < \text{JBF} \le 0.95$ | $-1.16 < \Lambda \le -0.05$ | **Anecdotal Bearish Bias** 🔸 | Weak downward drift |
-| $0.10 < \text{JBF} \le 0.32$ | $-2.30 < \Lambda \le -1.16$ | **Substantial Bearish Evidence** 🔴 | Favorable risk/reward short |
-| $0.033 < \text{JBF} \le 0.10$ | $-3.40 < \Lambda \le -2.30$ | **Strong Bearish Evidence** 🔴 | Confirmed downward liquidation |
-| $0.010 < \text{JBF} \le 0.033$ | $-4.60 < \Lambda \le -3.40$ | **Very Strong Bearish Evidence** 🔻 | Aggressive short trend |
-| $\text{JBF} \le 0.010$ | $\le -4.60$ | **Decisive Bearish Evidence** 🔻 | Maximum downward pressure |
-
----
-
-### 8.6 Theoretical Guarantees (Theorems 3–5 & Lemma 4)
-
-All finite-sample guarantees rest on the sharp **Tilt Perturbation Lemma (Lemma 4)**: for $\tilde{\pi}(\theta) \propto \pi(\theta)e^{a(\theta)}$ with $|a(\theta)| \le \Delta$, $D_{\text{KL}}(\pi \parallel \tilde{\pi}) \le \Delta^2/2$ and $\|\pi - \tilde{\pi}\|_{\text{TV}} \le \tanh(\Delta/2)$ (strictly tighter than Pinsker's $\Delta/2$).
-
-1. **Calibration-Error Posterior Bound (Theorem 3)**: Under uniform calibration gap $\epsilon_{\text{cal}}$, anchor error $\epsilon_\pi$, minimum synthetic probability $p_{\min} > \epsilon_{\text{cal}}$, and floor $\eta \ge 0$:
-   $$\Delta_T = T\!\left(\epsilon_\pi + \frac{\epsilon_{\text{cal}}}{p_{\min} - \epsilon_{\text{cal}}} + \ln\!\left(1 + \frac{\eta}{\hat{\pi}_{\min}}\right)\right), \qquad \|\pi_T^* - \tilde{\pi}_T\|_{\text{TV}} \le \tanh\!\left(\frac{\Delta_T}{2}\right)$$
-2. **Uniform Out-of-Distribution Robustness (Theorem 4)**: Let $\pi_t^\circ$ be the structured-data posterior without the oracle and $B_t = \max_k |\ln \tilde{L}_{\text{Jev}}(\theta_k; x_t)|$. Then:
-   $$D_{\text{KL}}(\pi_t^\circ \parallel \pi_t) \le \frac{1}{2}\gamma(x_t)^2 B_t^2, \qquad \|\pi_t^\circ - \pi_t\|_{\text{TV}} \le \tanh\!\left(\frac{\gamma(x_t) B_t}{2}\right)$$
-   Whenever diagnostics react such that $\alpha \delta(x_t) + \beta \Delta_{\text{JS}}(x_t) \ge \ln(1 + B_t)$, the influence of an arbitrarily large OOD bias $B_t$ is **uniformly bounded** by $\|\pi_t^\circ - \pi_t\|_{\text{TV}} < \tanh(\kappa_t / 2) \le \tanh(1/2) \approx 0.462$.
-3. **Exponential Posterior Concentration (Theorem 5)**: Under bounded log-evidence increments $|D_t^{(j)}| \le M$ with positive expected drift $\mathbb{E}[D_t^{(j)} \mid \mathcal{F}_{t-1}] \ge \mu > 0$, Azuma–Hoeffding guarantees $\Pr(\pi_T(\theta_j)/\pi_T(\theta^\star) > \frac{\pi_0(\theta_j)}{\pi_0(\theta^\star)}e^{-T\mu/2}) \le \exp(-T\mu^2/(8M^2))$ and $\pi_T(\theta^\star) \to 1$ almost surely.
-
----
-
-### 8.7 Continuous Predictive Price Distribution & Orthogonal Uncertainty Decomposition
-
-Translating the Jev-SafeBayes directional posterior into continuous price space $y_\tau = \ln(P_\tau / P_0) \sim \mathcal{N}(\mu_{\text{post}}, \sigma_{\text{pred}}^2)$:
-
-$$\mu_{\text{post}} = \frac{\tau_{\text{prior}} \mu_{\text{prior}} + \tau_{\text{Jev}} \hat{\mu}_{\text{Jev}}}{\tau_{\text{prior}} + \tau_{\text{Jev}}}, \qquad \tau_{\text{prior}} = \frac{1}{\sigma_{\text{diff}}^2}, \quad \tau_{\text{Jev}} = \tau_{\text{prior}} \cdot \gamma_{\text{eff}}(x_t, \tau)$$
-
-Total predictive variance partitions orthogonally into **epistemic parameter uncertainty** and **aleatoric market diffusion**:
-
-$$\sigma_{\text{pred}}^2(\tau) = \underbrace{\frac{1}{\tau_{\text{prior}} + \tau_{\text{Jev}}}}_{\text{Epistemic (Parameter Uncertainty)}} + \underbrace{\sigma_{\text{GK}}^2 \cdot \tau}_{\text{Aleatoric (Market Innovation Diffusion)}}$$
-
-Yielding closed-form **95% Bayesian Credible Price Envelopes**:
-
-$$P_{\text{lower}}^{95\%} = P_0 \cdot \exp\!\left(\mu_{\text{post}} - 1.95996 \cdot \sigma_{\text{pred}}\right), \qquad P_{\text{upper}}^{95\%} = P_0 \cdot \exp\!\left(\mu_{\text{post}} + 1.95996 \cdot \sigma_{\text{pred}}\right)$$
+### Continuous Agent Verification & Langfuse Telemetry (`src/jev_radar/observability.py`)
+- **6 Automated Mathematical Invariants Verified on Every Run**:
+  1. Posterior probability bounds ($P_{\text{post}} \in [0.02, 0.98]$)
+  2. Bregman-projected simplex additivity ($\sum p_k^* = 1$)
+  3. Credible price envelope ordering ($P_{\text{lower}}^{95\%} \le P_{\text{expected}} \le P_{\text{upper}}^{95\%}$)
+  4. Orthogonal variance decomposition ($\sigma_{\text{tot}}^2 = \sigma_{\text{param}}^2 + \sigma_{\text{diff}}^2$)
+  5. Lemma 3 coherence bounds ($0 \le \gamma_{\text{CT}} \le \kappa_{\text{MAD}} \le 1$, $\Delta_{\text{JS}} \in [0, \ln 2]$)
+  6. Theorem 4 TV influence bound validity
+- **Langfuse v5 Tracing & Scoring**: When `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set, every LangGraph node emits `@observe` spans and numeric scores (`agent_invariants_passed`, `jev_coherence_defect_10m`, `jev_js_discrepancy_10m`, `jev_ct_gamma_10m`, `theorem4_tv_bound_10m`). Without credentials, telemetry degrades cleanly to an in-memory audit ring-buffer exposed at **`GET /api/agent-health`**.
 

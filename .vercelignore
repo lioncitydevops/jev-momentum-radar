@@ -1,0 +1,13 @@
+# Exclude heavy docs, research PDFs, archived prototypes, and local desktop/test files from Vercel serverless bundle
+docs/
+legacy/
+tests/
+scratch/
+.agents/
+*.pdf
+*.bat
+*.log
+dashboard.py
+test_*.py
+METHODOLOGY.md
+README.md

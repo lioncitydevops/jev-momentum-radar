@@ -5,10 +5,12 @@ import math
 import sys
 from pathlib import Path
 
-# Ensure root directory is in sys.path for Vercel serverless functions
+# Ensure root and src directories are in sys.path for Vercel serverless functions
 root_dir = str(Path(__file__).parent.parent.resolve())
-if root_dir not in sys.path:
-    sys.path.insert(0, root_dir)
+src_dir = str((Path(__file__).parent.parent / "src").resolve())
+for _p in (root_dir, src_dir):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, FileResponse
@@ -1514,3 +1516,31 @@ def get_brent_futures_curve_endpoint():
         }
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+@app.get("/api/agent-health")
+def get_agent_health(limit: int = 20):
+    """
+    Live LangGraph & Langfuse Agent Health and Mathematical Invariant Audit Endpoint.
+    Returns orchestrator mode, Langfuse tracing status, invariant pass rate, and recent agent traces.
+    """
+    from jev_radar.graph import HAS_LANGGRAPH
+    from jev_radar.observability import get_langfuse_status, get_recent_agent_traces
+
+    traces = get_recent_agent_traces(limit=limit)
+    total = len(traces)
+    passed = sum(1 for t in traces if t.get("invariants_passed", False))
+    ood_alerts = sum(1 for t in traces if t.get("ood_guardrail_triggered", False))
+    return {
+        "status": "success",
+        "orchestrator": "langgraph_state_graph" if HAS_LANGGRAPH else "deterministic_graph_runner",
+        "langgraph_installed": HAS_LANGGRAPH,
+        "langfuse": get_langfuse_status(),
+        "audit_summary": {
+            "recent_runs": total,
+            "invariants_passed_count": passed,
+            "invariants_pass_rate": round(passed / total, 4) if total > 0 else 1.0,
+            "ood_guardrail_alerts": ood_alerts,
+        },
+        "recent_traces": traces,
+    }

@@ -703,126 +703,62 @@ def query_typesafe_jev_multi_horizon(state_prompt: str, features: dict, tv_ratin
         }
     }
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
+    # Execute LangGraph Multi-Agent Workflow (Prior -> Jev Oracle -> Bregman Guardrail -> Jev-CT Fusion -> 6-Invariant Evaluator + Langfuse)
+    import sys as _sys
+    from pathlib import Path as _Path
+    _src_path = str((_Path(__file__).parent / "src").resolve())
+    if _src_path not in _sys.path:
+        _sys.path.insert(0, _src_path)
+
+    from jev_radar.graph import run_forecast_workflow
+    from jev_radar.formatting import pack_horizon_signal
+
+    prior_res = simulate_calibrated_multi_horizon_prior(features, tv_rating_score, opt_configs=opt)
+    asset_label = state_prompt.splitlines()[0].replace("Asset:", "").strip() if state_prompt else "Asset"
+
+    wf = run_forecast_workflow(
+        asset_name=asset_label,
+        prior_res=prior_res,
+        features=features,
+        state_prompt=state_prompt,
+        questions=payload["questions"],
+        opt_configs=opt,
+        model_variant="multi_horizon",
+    )
+
+    if not wf["oracle_ok"]:
+        prior_res["agent_audit"] = wf["agent_audit"]
+        return prior_res
+
+    bayes_res = wf["bayes_result"]
+    b_1m, b_10m, b_30m, b_1h = (
+        bayes_res["forward_1m"],
+        bayes_res["forward_10m"],
+        bayes_res["forward_30m"],
+        bayes_res["forward_1h"],
+    )
+    ip_data = compute_indicative_prices(
+        features,
+        float(b_1m["posterior_prob_up"]),
+        float(b_10m["posterior_prob_up"]),
+        float(b_30m["posterior_prob_up"]),
+        float(b_1h["posterior_prob_up"]),
+    )
+
+    return {
+        "is_live_jev": True,
+        "status": "live_jev_api",
+        "alignment": bayes_res["alignment"],
+        "average_prob_up": round(bayes_res["average_posterior_prob_up"], 4),
+        "forward_projections": {**ip_data["forward_projections"], **bayes_res["forward_projections"]},
+        "bayesian_forecasting": bayes_res,
+        "agent_audit": wf["agent_audit"],
+        "forward_1m": pack_horizon_signal(b_1m, ip_data["h1m"], "1min forward (1 bar)"),
+        "forward_10m": pack_horizon_signal(b_10m, ip_data["h10m"], "10min forward (10 bars)"),
+        "forward_30m": pack_horizon_signal(b_30m, ip_data["h30m"], "30min forward (30 bars)"),
+        "forward_1h": pack_horizon_signal(b_1h, ip_data["h1h"], "1h forward (60 bars)"),
+        "raw_response": wf["oracle_raw"],
     }
-
-    try:
-        resp = requests.post(TYPESAFE_URL, json=payload, headers=headers, timeout=5.0)
-        resp.raise_for_status()
-        data = resp.json()
-        answers = data.get("answers", {})
-
-        # Compute empirical prior for Bayesian calibration
-        prior_res = simulate_calibrated_multi_horizon_prior(features, tv_rating_score, opt_configs=opt)
-
-        # Execute Principled Bayesian Mathematics combining Prior with Live Jev System One Evidence
-        from bayesian_forecasting import compute_multi_horizon_bayesian_forecast
-        bayes_res = compute_multi_horizon_bayesian_forecast(prior_res, answers, features, opt_configs=opt)
-
-        b_1m = bayes_res["forward_1m"]
-        b_10m = bayes_res["forward_10m"]
-        b_30m = bayes_res["forward_30m"]
-        b_1h = bayes_res["forward_1h"]
-
-        p_1m = b_1m["posterior_prob_up"]
-        p_10m = b_10m["posterior_prob_up"]
-        p_30m = b_30m["posterior_prob_up"]
-        p_1h = b_1h["posterior_prob_up"]
-
-        act_1m = b_1m["action"]
-        act_10m = b_10m["action"]
-        act_30m = b_30m["action"]
-        act_1h = b_1h["action"]
-
-        conf_1m = b_1m["jev_confidence"]
-        conf_10m = b_10m["jev_confidence"]
-        conf_30m = b_30m["jev_confidence"]
-        conf_1h = b_1h["jev_confidence"]
-
-        alignment = bayes_res["alignment"]
-        avg_p = bayes_res["average_posterior_prob_up"]
-
-        ip_data = compute_indicative_prices(features, float(p_1m), float(p_10m), float(p_30m), float(p_1h))
-
-        fwd_projections = {
-            **ip_data["forward_projections"],
-            **bayes_res["forward_projections"]
-        }
-
-        return {
-            "is_live_jev": True,
-            "status": "live_jev_api",
-            "alignment": alignment,
-            "average_prob_up": round(avg_p, 4),
-            "forward_projections": fwd_projections,
-            "bayesian_forecasting": bayes_res,
-            "forward_1m": {
-                "horizon": "1min forward (1 bar)",
-                "action": act_1m,
-                "prob_up": round(float(p_1m), 4),
-                "confidence": round(float(conf_1m), 4),
-                "bayes_factor": b_1m["bayes_factor"],
-                "evidence_badge": b_1m["evidence_badge"],
-                "evidence_color": b_1m["evidence_color"],
-                "ci_95": b_1m["beta_posterior"]["ci_95"],
-                "epistemic_entropy_bits": b_1m.get("epistemic_entropy_bits"),
-                "predictive_distribution": b_1m["predictive_distribution"],
-                "credible_price_interval": b_1m["predictive_distribution"].get("credible_price_interval_95"),
-                "uncertainty_decomposition": b_1m.get("uncertainty_decomposition"),
-                **ip_data["h1m"]
-            },
-            "forward_10m": {
-                "horizon": "10min forward (10 bars)",
-                "action": act_10m,
-                "prob_up": round(float(p_10m), 4),
-                "confidence": round(float(conf_10m), 4),
-                "bayes_factor": b_10m["bayes_factor"],
-                "evidence_badge": b_10m["evidence_badge"],
-                "evidence_color": b_10m["evidence_color"],
-                "ci_95": b_10m["beta_posterior"]["ci_95"],
-                "epistemic_entropy_bits": b_10m.get("epistemic_entropy_bits"),
-                "predictive_distribution": b_10m["predictive_distribution"],
-                "credible_price_interval": b_10m["predictive_distribution"].get("credible_price_interval_95"),
-                "uncertainty_decomposition": b_10m.get("uncertainty_decomposition"),
-                **ip_data["h10m"]
-            },
-            "forward_30m": {
-                "horizon": "30min forward (30 bars)",
-                "action": act_30m,
-                "prob_up": round(float(p_30m), 4),
-                "confidence": round(float(conf_30m), 4),
-                "bayes_factor": b_30m["bayes_factor"],
-                "evidence_badge": b_30m["evidence_badge"],
-                "evidence_color": b_30m["evidence_color"],
-                "ci_95": b_30m["beta_posterior"]["ci_95"],
-                "epistemic_entropy_bits": b_30m.get("epistemic_entropy_bits"),
-                "predictive_distribution": b_30m["predictive_distribution"],
-                "credible_price_interval": b_30m["predictive_distribution"].get("credible_price_interval_95"),
-                "uncertainty_decomposition": b_30m.get("uncertainty_decomposition"),
-                **ip_data["h30m"]
-            },
-            "forward_1h": {
-                "horizon": "1h forward (60 bars)",
-                "action": act_1h,
-                "prob_up": round(float(p_1h), 4),
-                "confidence": round(float(conf_1h), 4),
-                "bayes_factor": b_1h["bayes_factor"],
-                "evidence_badge": b_1h["evidence_badge"],
-                "evidence_color": b_1h["evidence_color"],
-                "ci_95": b_1h["beta_posterior"]["ci_95"],
-                "epistemic_entropy_bits": b_1h.get("epistemic_entropy_bits"),
-                "predictive_distribution": b_1h["predictive_distribution"],
-                "credible_price_interval": b_1h["predictive_distribution"].get("credible_price_interval_95"),
-                "uncertainty_decomposition": b_1h.get("uncertainty_decomposition"),
-                **ip_data["h1h"]
-            },
-            "raw_response": data
-        }
-    except Exception as e:
-        print(f"[Warning] Live TypeSafe Jev API call failed ({e}). Falling back to calibrated prior model.")
-        return simulate_calibrated_multi_horizon_prior(features, tv_rating_score, opt_configs=opt)
 
 def generate_multi_horizon_signals(df_1m: pd.DataFrame, asset_name: str = "S&P 500 (SPX)", tv_rating_score: float = 0.0, loop_feedback: str = None, all_dfs: dict = None) -> dict:
     """

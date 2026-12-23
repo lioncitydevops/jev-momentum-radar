@@ -1051,109 +1051,99 @@ def query_typesafe_jev_macro(state_prompt: str, model_type: str, fallback_func, 
             "instructions": "What is the continuous probability that USD/JPY momentum will directly transmit into Nikkei 225 forward price return over the next 10 minutes?"
         }
 
-    payload = {
-        "model": "jev-latest",
-        "state": state_prompt,
-        "questions": questions
+    # Execute LangGraph Multi-Agent Workflow (Prior -> Jev Oracle -> Bregman Guardrail -> Jev-CT Fusion -> 6-Invariant Evaluator + Langfuse)
+    import sys as _sys
+    from pathlib import Path as _Path
+    _src_path = str((_Path(__file__).parent / "src").resolve())
+    if _src_path not in _sys.path:
+        _sys.path.insert(0, _src_path)
+
+    from jev_radar.graph import run_forecast_workflow
+    from jev_radar.formatting import pack_horizon_signal
+
+    fb_res = fallback_func()
+    asset_label = state_prompt.splitlines()[0].replace("Asset:", "").strip() if state_prompt else model_type
+    wf = run_forecast_workflow(
+        asset_name=asset_label,
+        prior_res=fb_res,
+        features=eq_feat or {"price": 100.0},
+        state_prompt=state_prompt,
+        questions=questions,
+        model_variant=model_type,
+    )
+
+    if not wf["oracle_ok"]:
+        fb_res["agent_audit"] = wf["agent_audit"]
+        return fb_res
+
+    answers = wf["oracle_answers"]
+    bayes_res = wf["bayes_result"]
+    b_1m, b_10m, b_30m, b_1h = (
+        bayes_res["forward_1m"],
+        bayes_res["forward_10m"],
+        bayes_res["forward_30m"],
+        bayes_res["forward_1h"],
+    )
+
+    raw_conv = answers.get("momentum_conviction_score", {}).get("score")
+    if raw_conv is not None:
+        mapped_conv = (float(raw_conv) - 2.0) * 50.0
+        conviction_score = float(np.round(0.40 * mapped_conv + 0.60 * float(fb_res.get("conviction_score", 0.0)), 1))
+    else:
+        conviction_score = fb_res.get("conviction_score", 0.0)
+
+    ip_extra = {}
+    if eq_feat:
+        ip_data = compute_indicative_prices(
+            eq_feat,
+            float(b_1m["posterior_prob_up"]),
+            float(b_10m["posterior_prob_up"]),
+            float(b_30m["posterior_prob_up"]),
+            float(b_1h["posterior_prob_up"]),
+        )
+        ip_extra["forward_projections"] = {**ip_data["forward_projections"], **bayes_res["forward_projections"]}
+        h1m_pkg = pack_horizon_signal(b_1m, ip_data["h1m"], "1min forward")
+        h10m_pkg = pack_horizon_signal(b_10m, ip_data["h10m"], "10min forward")
+        h30m_pkg = pack_horizon_signal(b_30m, ip_data["h30m"], "30min forward")
+        h1h_pkg = pack_horizon_signal(b_1h, ip_data["h1h"], "1h forward")
+    else:
+        h1m_pkg = pack_horizon_signal(b_1m, {}, "1min forward")
+        h10m_pkg = pack_horizon_signal(b_10m, {}, "10min forward")
+        h30m_pkg = pack_horizon_signal(b_30m, {}, "30min forward")
+        h1h_pkg = pack_horizon_signal(b_1h, {}, "1h forward")
+
+    h10m_pkg["conviction_score"] = conviction_score
+    nikkei_res = fb_res.get("nikkei_fx_equity_dynamics")
+    if is_nikkei and nikkei_res:
+        nik_choice = answers.get("nikkei_driver_regime", {}).get("choice", nikkei_res.get("regime"))
+        raw_nik_score = answers.get("fx_sensitivity_score", {}).get("score")
+        nik_score = float(np.round(float(raw_nik_score) * 25.0, 1)) if raw_nik_score is not None else nikkei_res.get("fx_sensitivity_score", 50.0)
+        nik_noul = answers.get("prob_fx_transmission", {}).get("noul", nikkei_res.get("prob_fx_transmission", 0.50))
+        nikkei_res["regime"] = nik_choice
+        nikkei_res["fx_sensitivity_score"] = float(nik_score)
+        nikkei_res["prob_fx_transmission"] = float(nik_noul)
+        h10m_pkg["nikkei_driver_regime"] = nik_choice
+        h10m_pkg["fx_sensitivity_score"] = float(nik_score)
+        h10m_pkg["prob_fx_transmission"] = float(nik_noul)
+
+    return {
+        "model_type": model_type,
+        "is_live_jev": True,
+        "status": "live_jev_api",
+        "alignment": bayes_res["alignment"],
+        "average_prob_up": round(bayes_res["average_posterior_prob_up"], 4),
+        "conviction_score": conviction_score,
+        "nikkei_fx_equity_dynamics": nikkei_res,
+        "jev_primitives_guide": JEV_PRIMITIVES_GUIDE,
+        "bayesian_forecasting": bayes_res,
+        "agent_audit": wf["agent_audit"],
+        **ip_extra,
+        "forward_1m": h1m_pkg,
+        "forward_10m": h10m_pkg,
+        "forward_30m": h30m_pkg,
+        "forward_1h": h1h_pkg,
+        "raw_response": wf["oracle_raw"],
     }
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
-    }
-
-    try:
-        resp = requests.post(TYPESAFE_URL, json=payload, headers=headers, timeout=5.0)
-        resp.raise_for_status()
-        data = resp.json()
-        answers = data.get("answers", {})
-
-        # Compute empirical macro fallback prior for Bayesian calibration
-        fb_res = fallback_func()
-
-        # Execute Principled Bayesian Forecast combining Macro Prior with Live Jev System One Evidence
-        from bayesian_forecasting import compute_multi_horizon_bayesian_forecast
-        bayes_res = compute_multi_horizon_bayesian_forecast(fb_res, answers, eq_feat or {})
-
-        b_1m = bayes_res["forward_1m"]
-        b_10m = bayes_res["forward_10m"]
-        b_30m = bayes_res["forward_30m"]
-        b_1h = bayes_res["forward_1h"]
-
-        p_1m = b_1m["posterior_prob_up"]
-        p_10m = b_10m["posterior_prob_up"]
-        p_30m = b_30m["posterior_prob_up"]
-        p_1h = b_1h["posterior_prob_up"]
-
-        act_1m = b_1m["action"]
-        act_10m = b_10m["action"]
-        act_30m = b_30m["action"]
-        act_1h = b_1h["action"]
-
-        conf_1m = b_1m["jev_confidence"]
-        conf_10m = b_10m["jev_confidence"]
-        conf_30m = b_30m["jev_confidence"]
-        conf_1h = b_1h["jev_confidence"]
-
-        raw_conv = answers.get("momentum_conviction_score", {}).get("score")
-        if raw_conv is not None:
-            # Score 0..4 mapped to -100..+100
-            mapped_conv = (float(raw_conv) - 2.0) * 50.0
-            conviction_score = float(np.round(0.40 * mapped_conv + 0.60 * float(fb_res.get("conviction_score", 0.0)), 1))
-        else:
-            conviction_score = fb_res.get("conviction_score", 0.0)
-
-        alignment = bayes_res["alignment"]
-        avg_p = bayes_res["average_posterior_prob_up"]
-
-        ip_extra = {}
-        if eq_feat:
-            ip_data = compute_indicative_prices(eq_feat, float(p_1m), float(p_10m), float(p_30m), float(p_1h))
-            ip_extra["forward_projections"] = {
-                **ip_data["forward_projections"],
-                **bayes_res["forward_projections"]
-            }
-            h1m_ext = {**ip_data["h1m"], "bayes_factor": b_1m["bayes_factor"], "evidence_badge": b_1m["evidence_badge"], "ci_95": b_1m["beta_posterior"]["ci_95"], "epistemic_entropy_bits": b_1m.get("epistemic_entropy_bits"), "credible_price_interval": b_1m["predictive_distribution"].get("credible_price_interval_95"), "uncertainty_decomposition": b_1m.get("uncertainty_decomposition")}
-            h10m_ext = {**ip_data["h10m"], "bayes_factor": b_10m["bayes_factor"], "evidence_badge": b_10m["evidence_badge"], "ci_95": b_10m["beta_posterior"]["ci_95"], "epistemic_entropy_bits": b_10m.get("epistemic_entropy_bits"), "credible_price_interval": b_10m["predictive_distribution"].get("credible_price_interval_95"), "uncertainty_decomposition": b_10m.get("uncertainty_decomposition")}
-            h30m_ext = {**ip_data["h30m"], "bayes_factor": b_30m["bayes_factor"], "evidence_badge": b_30m["evidence_badge"], "ci_95": b_30m["beta_posterior"]["ci_95"], "epistemic_entropy_bits": b_30m.get("epistemic_entropy_bits"), "credible_price_interval": b_30m["predictive_distribution"].get("credible_price_interval_95"), "uncertainty_decomposition": b_30m.get("uncertainty_decomposition")}
-            h1h_ext = {**ip_data["h1h"], "bayes_factor": b_1h["bayes_factor"], "evidence_badge": b_1h["evidence_badge"], "ci_95": b_1h["beta_posterior"]["ci_95"], "epistemic_entropy_bits": b_1h.get("epistemic_entropy_bits"), "credible_price_interval": b_1h["predictive_distribution"].get("credible_price_interval_95"), "uncertainty_decomposition": b_1h.get("uncertainty_decomposition")}
-        else:
-            h1m_ext = h10m_ext = h30m_ext = h1h_ext = {}
-
-        f10m_extra = {"conviction_score": conviction_score}
-        nikkei_res = fb_res.get("nikkei_fx_equity_dynamics")
-        if is_nikkei and nikkei_res:
-            nik_choice = answers.get("nikkei_driver_regime", {}).get("choice", nikkei_res.get("regime"))
-            raw_nik_score = answers.get("fx_sensitivity_score", {}).get("score")
-            nik_score = float(np.round(float(raw_nik_score) * 25.0, 1)) if raw_nik_score is not None else nikkei_res.get("fx_sensitivity_score", 50.0)
-            nik_noul = answers.get("prob_fx_transmission", {}).get("noul", nikkei_res.get("prob_fx_transmission", 0.50))
-            nikkei_res["regime"] = nik_choice
-            nikkei_res["fx_sensitivity_score"] = float(nik_score)
-            nikkei_res["prob_fx_transmission"] = float(nik_noul)
-            f10m_extra["nikkei_driver_regime"] = nik_choice
-            f10m_extra["fx_sensitivity_score"] = float(nik_score)
-            f10m_extra["prob_fx_transmission"] = float(nik_noul)
-
-        return {
-            "model_type": model_type,
-            "is_live_jev": True,
-            "status": "live_jev_api",
-            "alignment": alignment,
-            "average_prob_up": round(avg_p, 4),
-            "conviction_score": conviction_score,
-            "nikkei_fx_equity_dynamics": nikkei_res,
-            "jev_primitives_guide": JEV_PRIMITIVES_GUIDE,
-            "bayesian_forecasting": bayes_res,
-            **ip_extra,
-            "forward_1m": {"horizon": "1min forward", "action": act_1m, "prob_up": round(float(p_1m), 4), "confidence": round(float(conf_1m), 4), **h1m_ext},
-            "forward_10m": {"horizon": "10min forward", "action": act_10m, "prob_up": round(float(p_10m), 4), "confidence": round(float(conf_10m), 4), **h10m_ext, **f10m_extra},
-            "forward_30m": {"horizon": "30min forward", "action": act_30m, "prob_up": round(float(p_30m), 4), "confidence": round(float(conf_30m), 4), **h30m_ext},
-            "forward_1h": {"horizon": "1h forward", "action": act_1h, "prob_up": round(float(p_1h), 4), "confidence": round(float(conf_1h), 4), **h1h_ext},
-            "raw_response": data
-        }
-    except Exception as e:
-        print(f"[Warning] Jev API call failed ({e}). Using fallback prior.")
-        return fallback_func()
 
 def compute_cross_sectional_context(all_dfs: dict) -> dict:
     """
